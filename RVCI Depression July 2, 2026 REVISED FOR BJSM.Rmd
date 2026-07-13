@@ -1,0 +1,540 @@
+---
+title: "RVCI Depression Analysis"
+author: "Ryan Stanley Falck"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    toc: true
+    theme: united
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 1) Initial Data Management
+
+Initial data preparation
+```{r message=FALSE}
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(readxl, lme4, robustlmm, car, broom, lsmeans, ggplot2, psych,tableone, naniar,mediation,ggsignif,
+               expss, HLMdiag, plyr, tableone,mice,extrafont,gtsummary,ggthemes,patchwork,
+               performance, see, modelsummary, lmerTest, gvlma)
+RVCI <- read_excel("/Users/ryan/Desktop/UBC-Postdoctoral Fellowship/RVCI/RVCI Depression Data - March 24, 2026.xlsx")
+spaceless <- function(x) {colnames(x) <- gsub(" ", "_", colnames(x));x}
+data1<-spaceless(RVCI)
+data2<-data1[c(1:3,177,178,181,35,36,40,104,109:110,113:117,126:129,140,182,157,158,160:164,27,28,165:170,4,5,12,
+              142,179:180,59,60)]
+
+data3<-rename(data2, c("BMI_(kg/m^2)"="BMI", "Education_Level"="Education",
+                       "Currently_Smoke"="Current_Smoker","Smoked_in_the_Past"="Past_Smoker",
+                       "#_of_Prescription_Meds"="Prescription_Meds_#","OSA_Diagnosis"="OSA",
+                       "COVID-19_History"="COVID_History", "COVID-19_Onset"="COVID_Onset",
+                       "COVID-19_Symptom_Severity"="COVID_Severity","COVID-19_Vaccine"="COVID_Vaccine",
+                       "CES-D_Total_Score"="CESD_Total_Score","ADAS_Cog_Total_Score"="ADAS_Cog_Total",
+                       "MMSE_TOTAL_SCORE"="MMSE","MoCA_Total_Score"="MoCA",
+                       "PSQI_Total_Score"="PSQI","glob_i_DSST"="ADAS_COG_Plus_DSST",
+                       "se_glob_i_DSST"="ADAS_COG_Plus_DSST_se", "Mean_Dual_Tug"="Dual_Task"))
+
+
+#Education
+data3$EDU<-NULL
+data3$EDU[data3$Education==1]<- "High School or Less"
+data3$EDU[data3$Education==2]<- "High School or Less"
+data3$EDU[data3$Education==3]<- "High School or Less"
+data3$EDU[data3$Education==4]<- "Trade School or Some College"
+data3$EDU[data3$Education==5]<- "Trade School or Some College"
+data3$EDU[data3$Education==6]<- "University Degree or Higher"
+
+data3$EDU <- factor(
+  data3$EDU,
+  levels = c("High School or Less", 
+             "Trade School or Some College", 
+             "University Degree or Higher")
+)
+
+#Smoking Status
+data3$Smoking_Status<-NULL
+data3$Smoking_Status[data3$Current_Smoker==1]<-"Current Smoker"
+data3$Smoking_Status[data3$Past_Smoker==1]<-"Past Smoker"
+data3$Smoking_Status[data3$Current_Smoker==0 & data3$Past_Smoker==0]<-"Non-Smoker"
+
+#Dual Task Cost
+data3$Dualtaskcost <- data3$Mean_Dual_TUG - data3$Mean_TUG
+
+# Change MoCA to numeric data
+data3$MoCA<-as.numeric(data3$MoCA)
+
+# Change FCI_Depression to a category
+data3$FCI_Depression <- as.factor((data3$FCI_Depression))
+
+#Fezeka score imputation for missing data at baseline
+data3$Fazekas_Score[data3$ID=="RVCI_086" & data3$Timepoint=="Baseline"]<-median(data3$Fazekas_Score, na.rm = TRUE)
+data3$Fazekas_Score<-as.factor(data3$Fazekas_Score)
+
+#OSA as factor
+data3$OSA <- as.factor(data3$OSA)
+
+#Identify participants who had COVID during the intervention
+data3$COVID_Infection<-NA
+data3$COVID_Infection[data3$ID =="RVCI_079" | data3$ID =="RVCI_080" | data3$ID == "RVCI_081" | data3$ID == "RVCI_090"] <- 1
+data3$COVID_Infection[data3$ID !="RVCI_079" & data3$ID !="RVCI_080" & data3$ID != "RVCI_081" & data3$ID != "RVCI_090"] <- 0
+
+#Exclude participants who were deemed ineligible (RVIC_035, RVCI_084, RVCI_086, and RVCI_088)
+data4<-subset(data3, ID != "RVCI_035" & ID != "RVCI_084" & ID != "RVCI_086" & ID != "RVCI_088")
+
+#Impute missing Framingham scores
+library(dplyr)
+data4 <- data4 %>%
+  mutate(
+  Framingham_Risk_Score_Blood_Panel = if_else(is.na(Framingham_Risk_Score_Blood_Panel), Framingham_Risk_Score_BMI, Framingham_Risk_Score_Blood_Panel))
+
+#Impute missing CESD-10 score at baseline
+data4 <- data4 %>%
+  mutate(
+    CESD_Total_Score = if_else(is.na(CESD_Total_Score) & Timepoint == "Baseline", 17, CESD_Total_Score)
+  )
+```
+
+
+# 2)  Baseline Characteristics
+
+Set-up baseline table
+```{r}
+Tableone.df<-subset(data4, Timepoint=="Final")
+vars<-dput(names(Tableone.df[c(7:9,47,48,5,13,26,27,22,23,28,30:35,38,39,24)]))
+```
+
+## 3.1) All participants
+```{r}
+Table1_Full<-CreateTableOne(vars=vars, data=Tableone.df)
+print(Table1_Full,contDigits=4,missing=TRUE,quote=TRUE)
+```
+
+## 2.2) All participants stratified by group
+```{r}
+Table1_Full<-CreateTableOne(vars=vars, strata = "Group", data=Tableone.df)
+print(Table1_Full,contDigits=4,missing=TRUE,quote=TRUE)
+```
+
+# 3) Data set-up for linear mixed model
+
+```{r}
+data5 <- data4[c(1:3,5,6,50,7:10,47,48,13,14,26:28,31:35,49,40,38,39,24)]
+
+varying<-data5[c(1,3,25:27:length(data5))]
+baseline<-subset(data5[-c(25:27:length(data5))], Timepoint=="Baseline")
+
+varying.1 <- subset(varying,Timepoint=="Baseline")
+varying.2 <- subset(varying,Timepoint=="Midpoint")
+varying.3 <- subset(varying,Timepoint=="Final")
+
+colnames(varying.1) <- paste(colnames(varying.1),"1",sep=".")
+colnames(varying.2) <- paste(colnames(varying.2),"2",sep=".")
+colnames(varying.3) <- paste(colnames(varying.3),"3",sep=".")
+
+library(dplyr)
+wide.data <- left_join(baseline,varying.1,by=c("ID"="ID.1")) %>% 
+  left_join(.,varying.2,by=c("ID"="ID.2")) %>% 
+  left_join(.,varying.3,by=c("ID"="ID.3"))
+
+Timevars <- grep("Timepoint",colnames(wide.data),value=TRUE)
+wide.data <- wide.data[,!(colnames(wide.data)%in%Timevars)]
+
+colnames(wide.data) <- (gsub("_","",colnames(wide.data)))
+colnames(wide.data) <- (gsub(".1","baseline",colnames(wide.data)))
+ 
+#finalize data set by marking missing smoking status as unknown, using Framingham BMI score when no blood data present
+wide.data2<-wide.data %>%
+  mutate(SmokingStatus = replace(SmokingStatus, is.na(SmokingStatus), "Unknown"),
+         FraminghamRiskScoreBloodPanel = if_else(is.na(FraminghamRiskScoreBloodPanel), FraminghamRiskScoreBMI, FraminghamRiskScoreBloodPanel),
+         FazekasScore2 = as.factor(FazekasScore),
+         Medications = `PrescriptionMeds#`
+         )
+
+wide.data3<-wide.data2[c(1:26,33,34,27:32)]
+
+
+data6 <- reshape(as.data.frame(wide.data3),idvar="ID",varying=29:34,direction="long",sep=".") #reshape to long data frame with T2 and T3 repeated outcome and baseline as separate time-invariant
+
+data6$Group.1<-NA
+data6$Group.1[data6$Group=="RT"]<-1
+data6$Group.1[data6$Group=="BAT"]<-0
+```
+
+
+
+# 4) Effects of RT on CESD-10
+```{r}
+lmm.ex14.mdl<-lmer(CESDTotalScore~factor(Group)*factor(time) + Sex + EDU + MoCA + FraminghamRiskScoreBloodPanel + SupinebPP + FazekasScore + PASEbaseline + COVIDInfection + CESDTotalScorebaseline + Dualtaskcost + (1|ID), data6)
+
+summary(lmm.ex14.mdl)
+anova(lmm.ex14.mdl)
+```
+
+Model Fit Check
+```{r}
+check_model(lmm.ex14.mdl)
+```
+
+Estimated Marginal Means
+```{r}
+means.14 <- emmeans(lmm.ex14.mdl, ~Group|time)
+summary.means14<-summary(means.14)
+print(summary.means14, digits=4)
+```
+
+Contrasts
+```{r}
+contrast(means.14, "trt.vs.ctrl", adj="none")
+confint(contrast(means.14, "trt.vs.ctrl", adj="none"), parm, level = 0.95)
+```
+
+Plot results
+```{r}
+emm_df <- as.data.frame(summary.means14) %>%
+  select(Group, time, emmean, SE)
+
+baseline_df <- wide.data3 %>%
+  group_by(Group) %>%
+  summarise(
+    emmean = mean(CESDTotalScorebaseline, na.rm = TRUE),
+    SE = sd(CESDTotalScorebaseline, na.rm = TRUE) / sqrt(sum(!is.na(CESDTotalScorebaseline))),
+    time = "Baseline",
+    .groups = "drop"
+  )
+
+emm_df <- emm_df %>%
+  mutate(time = as.character(time))
+
+baseline_df <- baseline_df %>%
+  mutate(time = as.character(time))
+
+plot_df <- bind_rows(baseline_df, emm_df)
+
+plot_df$time <- factor(
+  plot_df$time,
+  levels = c("Baseline", levels(factor(emm_df$time)))
+)
+
+plot_df$time <- factor(
+  plot_df$time,
+  levels = c("Baseline", sort(unique(plot_df$time[plot_df$time != "Baseline"])))
+)
+
+plot_df <- plot_df %>%
+  mutate(
+    time = case_when(time == "Baseline" ~ "Baseline",
+                     time == "2" ~ "6 Months",
+                     time == "3" ~ "12 Months",
+                     TRUE ~ time)
+  )
+
+plot_df$time <- factor(
+  plot_df$time,
+  levels = c("Baseline", "6 Months", "12 Months")
+)
+
+p1<-ggplot(plot_df, aes(x = time, y = emmean, fill = Group)) +
+  geom_col(
+    position = position_dodge(width = 0.9),
+    width = 0.8,
+    colour = "black"
+  ) +
+  geom_errorbar(
+    aes(ymin = emmean - SE, ymax = emmean + SE),
+    position = position_dodge(width = 0.9),
+    width = 0.2
+  ) +
+  labs(
+    x = "Time",
+    y = "CES-D 10 Score",
+    fill = "Group"
+  ) +
+  geom_signif(
+    xmin = 1.5, xmax = 2.5,  # slightly around timefactor 2
+    annotations = "*",
+    y_position = 13,
+    tip_length = 0.02
+  ) +
+  geom_signif(
+    xmin = 2.5, xmax = 3.5,  # slightly around timefactor 3
+    annotations = "**",
+    y_position = 15,
+    tip_length = 0.02
+  ) +
+  theme_classic()
+
+ggsave(
+  filename = "Figure 2 - Effects of RT on CESD-10.tiff",
+  plot = p1,
+  width = 6,
+  height = 5,
+  units = "in",
+  dpi = 300
+)
+```
+
+# 5) Effects of RT on depression incidence (i.e., CESD-10≥10)
+
+Contingency table with chi-square
+```{r}
+post <- data6 %>%
+  filter(time == 3) %>%   # adjust label as needed
+  mutate(
+    depressed = ifelse(CESDTotalScore >= 10, 1, 0)
+  )
+
+table(post$Group, post$depressed)
+
+chisq.test(table(post$Group, post$depressed))
+```
+
+Contingency table for each time point
+```{r}
+wide.data4 <- wide.data3 %>%
+  mutate(
+    depressed.1 = ifelse(CESDTotalScorebaseline >= 10, 1,0),
+    depressed.2 = ifelse(CESDTotalScore.2 >= 10, 1, 0),
+    depressed.3 = ifelse(CESDTotalScore.3 >= 10, 1, 0)
+  )
+
+table(wide.data4$Group, wide.data4$depressed.1)
+table(wide.data4$Group, wide.data4$depressed.2)
+table(wide.data4$Group, wide.data4$depressed.3)
+```
+Logistic regression at 6 months
+```{r}
+glm.dep6 <- glm(
+  depressed.2 ~ Group + CESDTotalScorebaseline +
+    Sex + EDU + MoCA + FraminghamRiskScoreBloodPanel +
+    SupinebPP + FazekasScore + PASEbaseline +
+    COVIDInfection + Dualtaskcost,
+  family = binomial,
+  data = wide.data4
+)
+
+summary(glm.dep6)
+
+exp(cbind(OR = coef(glm.dep6), confint(glm.dep6)))
+```
+
+Model assumption check at 6 months
+```{r}
+vif(glm.dep6)
+
+plot(glm.dep6)
+```
+
+Logistic regression at 12 months
+```{r}
+glm.dep12 <- glm(
+  depressed.3 ~ Group + CESDTotalScorebaseline +
+    Sex + EDU + MoCA + FraminghamRiskScoreBloodPanel +
+    SupinebPP + FazekasScore + PASEbaseline +
+    COVIDInfection + Dualtaskcost,
+  family = binomial,
+  data = wide.data4
+)
+
+summary(glm.dep12)
+
+exp(cbind(OR = coef(glm.dep12), confint(glm.dep12)))
+```
+
+Model assumption check at 12 months
+```{r}
+vif(glm.dep12)
+
+plot(glm.dep12)
+```
+
+Absolute Risk Difference
+```{r}
+wide.data4 %>%
+  group_by(Group) %>%
+  summarise(
+    prevalence = mean(depressed.3, na.rm = TRUE),
+    n = sum(!is.na(depressed.3))
+  )
+```
+Number needed to treat
+```{r}
+risk_control <- mean(wide.data4$depressed.3[wide.data4$Group == "BAT"], na.rm=TRUE)
+risk_treat   <- mean(wide.data4$depressed.3[wide.data4$Group == "RT"], na.rm=TRUE)
+
+NNT <- 1 / (risk_control - risk_treat)
+
+NNT
+
+```
+
+# 6) Are changes in CESD associated with changes in ADAS-Cog Plus?
+
+Ensure same number of participants in both regressions
+```{r}
+wide.data3$CESD.change <- wide.data3$CESDTotalScorebaseline - wide.data3$CESDTotalScore.3 #Positive = Improvement
+
+wide.data3$ADAS.change <- wide.data3$ADASCOGPlusDSSTbaseline - wide.data3$ADASCOGPlusDSST.3 #Positive = Improvement
+
+wide.data5<-subset(wide.data3, ID!="RVCI_082")
+```
+
+
+CESD Residualized Change Scores
+```{r}
+CESD.fit <- lm(CESD.change~Sex + EDU + MoCA + FraminghamRiskScoreBloodPanel + SupinebPP + FazekasScore + PASEbaseline +  COVIDInfection + Dualtaskcost, wide.data5)
+CESD.resid<-resid(CESD.fit)
+
+ADAS.fit <- lm(ADAS.change~Sex + EDU + MoCA + FraminghamRiskScoreBloodPanel + SupinebPP + FazekasScore + PASEbaseline + COVIDInfection + ADASCOGPlusDSSTse + Dualtaskcost, wide.data5)
+ADAS.resid<-resid(ADAS.fit)
+
+cor.test(CESD.resid, ADAS.resid)
+```
+
+Model Assumption Checks
+```{r}
+plot(CESD.fit)
+gvlma(CESD.fit)
+
+plot(ADAS.fit)
+gvlma(ADAS.fit)
+```
+
+
+Correlation Plot
+```{r}
+CESD_rescaled <- CESD.resid + mean(wide.data5$CESD.change, na.rm = TRUE)
+ADAS_rescaled <- ADAS.resid + mean(wide.data5$ADAS.change, na.rm = TRUE)
+
+
+resid_df <- data.frame(
+  CESD_resid = CESD_rescaled,
+  ADAS_resid = ADAS_rescaled
+)
+
+ct <- cor.test(resid_df$CESD_resid, resid_df$ADAS_resid)
+r_val <- round(ct$estimate, 2)
+p_val <- signif(ct$p.value, 3)
+
+
+p2<-ggplot(resid_df, aes(x = CESD_resid, y = ADAS_resid)) +
+  geom_point(alpha = 0.7, size = 1.5) +                       # scatter points
+  geom_smooth(method = "lm", se = TRUE, colour = "black") + # regression line with CI
+  annotate(
+    "text",
+    x = max(resid_df$CESD_resid, na.rm = TRUE) * 0.8,      # adjust position
+    y = max(resid_df$ADAS_resid, na.rm = TRUE) * 0.9,
+    label = paste0("r = ", r_val),
+    hjust = 0,
+    size = 4
+  ) +
+  labs(
+    x = "Residualized Change in CESD-10",
+    y = "Residualized Change in ADAS-Cog Plus"
+  ) +
+  theme_classic(base_size = 14)
+
+ggsave(
+  filename = "Figure 3 - Association between CESD-10 and ADAS-Cog Plus.tiff",
+  plot = p2,
+  width = 6,
+  height = 5,
+  units = "in",
+  dpi = 300
+)
+```
+
+# 7) Sex-differences in the effects of RT on CESD-10 scores
+
+Model
+```{r}
+lmm.ex15.mdl<-lmer(CESDTotalScore~factor(Group)*factor(time)*Sex + EDU + MoCA + FraminghamRiskScoreBloodPanel + SupinebPP + FazekasScore + PASEbaseline + COVIDInfection + CESDTotalScorebaseline + Dualtaskcost + (1|ID), data6)
+
+summary(lmm.ex15.mdl)
+anova(lmm.ex15.mdl)
+```
+
+Estimated Marginal Means
+```{r}
+means.15 <- emmeans(lmm.ex15.mdl, ~Group|time|Sex)
+summary.means15<-summary(means.15)
+print(summary.means15, digits=4)
+```
+
+Contrasts
+```{r}
+contrast(means.15, "trt.vs.ctrl", adj="none")
+confint(contrast(means.15, "trt.vs.ctrl", adj="none"), parm, level = 0.95)
+```
+
+Post-hoc sex-differences
+```{r}
+c1<-matrix(c(-1,1,0,0,1,-1,0,0))
+c2<-matrix(c(0,0,-1,1,0,0,1,-1))
+
+contrast(means.15, list(c1,c2),by=NULL)
+```
+
+
+# 8) Sensitivity analysis requested by Reviewer 1 for logistic regression
+
+## 8.1) Simple adjustment
+
+6 months
+```{r}
+glm.dep6sens <- glm(
+  depressed.2 ~ Group + CESDTotalScorebaseline +
+    Sex + EDU + MoCA,
+  family = binomial,
+  data = wide.data4
+)
+
+summary(glm.dep6sens)
+
+exp(cbind(OR = coef(glm.dep6sens), confint(glm.dep6sens)))
+```
+
+12 months
+```{r}
+glm.dep12sens <- glm(
+  depressed.3 ~ Group + CESDTotalScorebaseline +
+    Sex + EDU + MoCA,
+  family = binomial,
+  data = wide.data4
+)
+
+summary(glm.dep12sens)
+
+exp(cbind(OR = coef(glm.dep12sens), confint(glm.dep12sens)))
+```
+
+
+
+## 8.2) Crude model
+
+6 months
+```{r}
+glm.dep6sensb <- glm(
+  depressed.2 ~ Group + CESDTotalScorebaseline,
+  family = binomial,
+  data = wide.data4
+)
+
+summary(glm.dep6sensb)
+
+exp(cbind(OR = coef(glm.dep6sensb), confint(glm.dep6sensb)))
+```
+
+12 months
+```{r}
+glm.dep12sensb <- glm(
+  depressed.3 ~ Group + CESDTotalScorebaseline,
+  family = binomial,
+  data = wide.data4
+)
+
+summary(glm.dep12sensb)
+
+exp(cbind(OR = coef(glm.dep12sensb), confint(glm.dep12sensb)))
+```
